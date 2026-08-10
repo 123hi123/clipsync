@@ -25,8 +25,6 @@ log "INFO" "=== 启动 X11 -> Wayland 同步守护进程 ==="
 # 主逻辑: 监测 X11 剪贴板变化
 # ==========================================
 x2w() {
-    # 空字符串的哈希，用于检测空剪贴板
-    EMPTY_HASH="99aa06d3014798d86001c324468d497f"
     # 首次启动前先进入循环
     while clipnotify; do
     sleep 0.1 # 避免过快触发导致的竞态问题
@@ -173,25 +171,19 @@ x2w() {
         elif [[ "$TYPE" =~ "UTF8_STRING" ]]; then
             log "INFO" "匹配类型: 纯文字 (UTF8_STRING)"
             
-            W_HASH=$(wl-paste 2>/dev/null | tr -d '\n\r' | xxh128sum | awk '{print $1}')
-            X_HASH=$(xclip -o -sel clip -t UTF8_STRING 2>/dev/null | tr -d '\n\r' | xxh128sum | awk '{print $1}')
-            
-            log "DEBUG" "哈希比对: Wayland[$W_HASH] vs X11[$X_HASH]"
-
             # 空值保护：X11 为空时不覆盖 Wayland
-            if [[ "$X_HASH" == "$EMPTY_HASH" ]]; then
+            DATA=$(xclip -o -sel clip -t UTF8_STRING 2>/dev/null)
+            if [[ -z "$DATA" ]]; then
                 log "SKIP" "X11 纯文字为空，跳过同步以保护 Wayland 内容"
                 continue
             fi
 
-            if [ "$W_HASH" != "$X_HASH" ]; then
-                log "ACTION" "内容不同，正在同步到 Wayland..."
-                xclip -sel clip -o -t UTF8_STRING | wl-copy -t UTF8_STRING
-                if [ $? -eq 0 ]; then log "SUCCESS" "纯文字同步成功"; else log "ERROR" "纯文字同步失败"; fi
-                continue
-            else
-                log "SKIP" "内容一致，跳过同步"
-            fi
+            # 无条件同步文本：数据量小，重复写入无害。
+            # 原哈希去重因 MIME 不一致从未生效（读 text/plain 时剪贴板只有 UTF8_STRING），直接移除。
+            log "ACTION" "正在同步纯文字到 Wayland..."
+            printf '%s' "$DATA" | wl-copy -t text/plain
+            if [ $? -eq 0 ]; then log "SUCCESS" "纯文字同步成功"; else log "ERROR" "纯文字同步失败"; fi
+            continue
         else
             log "WARN" "未匹配到支持的同步类型，忽略。"
         fi
